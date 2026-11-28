@@ -1,0 +1,27 @@
+import dotenv from 'dotenv';
+
+dotenv.config({ quiet: true });
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing required environment variable ${name}. Copy .env.example to .env and fill it in.`);
+  }
+  return value;
+}
+
+export const config = {
+  port: Number(process.env.PORT) || 4000,
+  mongoUri: required('MONGODB_URI'),
+  jwtSecret: required('JWT_SECRET'),
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  // Secret for daily staff check-in codes (falls back to JWT_SECRET). Changing it changes every code.
+  checkinCodeSecret: process.env.CHECKIN_CODE_SECRET || required('JWT_SECRET'),
+  corsOrigin: process.env.CORS_ORIGIN || '*',
+  timezone: process.env.APP_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  seedAdmin: {
+    username: (process.env.SEED_ADMIN_USERNAME || 'admin').toLowerCase(),
+    password: process.env.SEED_ADMIN_PASSWORD || 'admin',
+  },
+  uploadDir: process.env.UPLOAD_DIR || 'uploads',
+};
