@@ -44,8 +44,8 @@ router.get('/:id', async (req, res) => {
   res.json({ shop });
 });
 
-/** POST /api/shops  { name, area, address, ownerName, mobile, altMobile? } */
-router.post('/', requireRole('admin'), async (req, res) => {
+/** POST /api/shops  (admin or staff)  { name, area, address, ownerName, mobile, altMobile? } */
+router.post('/', requireRole('admin', 'staff'), async (req, res) => {
   const data = readShop(req.body);
   try {
     const shop = await Shop.create({ ...data, createdBy: req.user.id });

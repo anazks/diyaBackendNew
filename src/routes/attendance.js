@@ -4,7 +4,7 @@ import { requireRole } from '../middleware/auth.js';
 import { Attendance } from '../models/Attendance.js';
 import { User } from '../models/User.js';
 import { checkinCodeFor, isValidCheckinCode } from '../utils/checkinCode.js';
-import { HttpError, assertObjectId, badRequest, conflict } from '../utils/http.js';
+import { HttpError, assertObjectId, badRequest, conflict, notFound, number } from '../utils/http.js';
 import { dateKey, isDateKey } from '../utils/dates.js';
 
 const router = Router();
@@ -90,6 +90,33 @@ router.post('/check-out', requireRole('staff'), async (req, res) => {
     { returnDocument: 'after' },
   );
   if (!record) throw conflict('No open shift to check out from today');
+  res.json({ record });
+});
+
+const MAX_KM = 9_999_999;
+
+/**
+ * POST /api/attendance/km  (staff)  { startKm?, endKm? }
+ * Vehicle odometer readings for today's shift. Send either or both; they can be corrected during the day.
+ */
+router.post('/km', requireRole('staff'), async (req, res) => {
+  const startKm = number(req.body, 'startKm', { min: 0 });
+  const endKm = number(req.body, 'endKm', { min: 0 });
+  if (startKm === undefined && endKm === undefined) throw badRequest('Enter the start or end km reading');
+  if ((startKm ?? 0) > MAX_KM || (endKm ?? 0) > MAX_KM) throw badRequest('That km reading is too large');
+
+  const record = await Attendance.findOne({ employee: req.user.id, date: dateKey() });
+  if (!record) throw notFound('Check in first, then add your km reading');
+
+  const nextStart = startKm ?? record.startKm;
+  const nextEnd = endKm ?? record.endKm;
+  if (endKm !== undefined && nextStart == null) throw badRequest('Add the start km reading first');
+  if (nextStart != null && nextEnd != null && nextEnd < nextStart) {
+    throw badRequest(`End km must be at least the start reading (${nextStart})`);
+  }
+  if (startKm !== undefined) record.startKm = startKm;
+  if (endKm !== undefined) record.endKm = endKm;
+  await record.save();
   res.json({ record });
 });
 

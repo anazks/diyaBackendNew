@@ -25,7 +25,12 @@ router.post('/', async (req, res) => {
 
   if (await User.exists({ username })) throw conflict('Username already in use');
 
-  const user = new User({ name, username, role, department: text(req.body, 'department', { max: 120 }) || 'General' });
+  const user = new User({
+    name,
+    username,
+    role,
+    department: text(req.body, 'department', { max: 120 }) || 'General',
+  });
   await user.setPassword(password);
   await user.save();
   res.status(201).json({ user });

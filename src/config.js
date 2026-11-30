@@ -24,4 +24,6 @@ export const config = {
     password: process.env.SEED_ADMIN_PASSWORD || 'admin',
   },
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
+  // Fuel allowance: 1 litre of petrol for every this many km driven in a week.
+  kmPerLitre: Number(process.env.FUEL_KM_PER_LITRE) || 40,
 };

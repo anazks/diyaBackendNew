@@ -10,6 +10,7 @@ import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import attendanceRouter from './routes/attendance.js';
 import authRouter from './routes/auth.js';
 import dashboardRouter from './routes/dashboard.js';
+import fuelRouter from './routes/fuel.js';
 import ordersRouter from './routes/orders.js';
 import shopsRouter from './routes/shops.js';
 import { manufacturersRouter, tyresRouter } from './routes/tyres.js';
@@ -45,6 +46,7 @@ export function createApp() {
   app.use('/api/tyres', tyresRouter);
   app.use('/api/orders', ordersRouter);
   app.use('/api/dashboard', dashboardRouter);
+  app.use('/api/fuel', fuelRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

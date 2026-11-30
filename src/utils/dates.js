@@ -15,3 +15,16 @@ export function dateKey(date = new Date()) {
 export function isDateKey(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
+
+/** Shift a YYYY-MM-DD key by whole days. */
+export function addDays(key, days) {
+  const date = new Date(`${key}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Monday of the week containing the given YYYY-MM-DD key (weeks run Monday–Sunday). */
+export function weekStartOf(key) {
+  const weekday = (new Date(`${key}T00:00:00Z`).getUTCDay() + 6) % 7; // Monday = 0
+  return addDays(key, -weekday);
+}

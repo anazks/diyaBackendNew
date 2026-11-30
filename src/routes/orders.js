@@ -123,11 +123,25 @@ router.get('/:id', async (req, res) => {
   res.json({ order });
 });
 
+function readLocation(body, message) {
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+    throw badRequest(message);
+  }
+  return { latitude, longitude };
+}
+
 /**
- * POST /api/orders  (admin) — save a new tyre request
+ * POST /api/orders — save a new tyre request
  * { shopId, items: [{ tyreId, quantity }], title?, details? }
+ * Admin: creates an open request for staff to accept.
+ * Staff: takes an order at the shop — also needs { latitude, longitude }; the order
+ * is assigned to them straight away (status "accepted").
  */
-router.post('/', requireRole('admin'), async (req, res) => {
+router.post('/', requireRole('admin', 'staff'), async (req, res) => {
+  const isStaff = req.user.role === 'staff';
+  const location = isStaff ? readLocation(req.body, 'A valid GPS location (latitude, longitude) is required to take an order') : null;
   assertObjectId(req.body.shopId, 'shopId');
   const shop = await Shop.findById(req.body.shopId);
   if (!shop) throw badRequest('Select a valid shop');
@@ -137,6 +151,11 @@ router.post('/', requireRole('admin'), async (req, res) => {
     .filter((item) => item.quantity > item.stockAtRequest)
     .map((item) => `Only ${item.stockAtRequest} of ${item.manufacturer} ${item.size} in stock`);
   const items = builtItems.map(({ stockAtRequest: _ignored, ...item }) => item);
+
+  const now = new Date();
+  const takenBy = isStaff
+    ? { status: 'accepted', acceptedBy: req.user._id, acceptedAt: now, acceptedLocation: { ...location, capturedAt: now } }
+    : {};
 
   const order = await Order.create({
     title: text(req.body, 'title', { max: 200 }) || autoTitle(items),
@@ -152,7 +171,9 @@ router.post('/', requireRole('admin'), async (req, res) => {
     totalAmount: items.reduce((sum, item) => sum + item.amount, 0),
     createdBy: req.user._id,
     date: dateKey(),
+    ...takenBy,
   });
+  await order.populate(POPULATE_STAFF);
   res.status(201).json({ order, warnings });
 });
 
@@ -162,11 +183,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
  */
 router.post('/:id/accept', requireRole('staff'), async (req, res) => {
   assertObjectId(req.params.id);
-  const latitude = Number(req.body.latitude);
-  const longitude = Number(req.body.longitude);
-  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
-    throw badRequest('A valid GPS location (latitude, longitude) is required to accept a request');
-  }
+  const { latitude, longitude } = readLocation(req.body, 'A valid GPS location (latitude, longitude) is required to accept a request');
   const now = new Date();
   const order = await Order.findOneAndUpdate(
     { _id: req.params.id, status: 'open' },
@@ -216,14 +233,28 @@ router.post('/:id/photos', requireRole('staff'), upload.array('photos', 10), asy
   res.json({ order });
 });
 
-/** DELETE /api/orders/:id  (admin) — only requests nobody has accepted yet. */
-router.delete('/:id', requireRole('admin'), async (req, res) => {
+/**
+ * DELETE /api/orders/:id
+ * Admin: any order.
+ * Staff: only orders they took themselves, and only before they are completed
+ * (a completed order is the delivery record).
+ */
+router.delete('/:id', requireRole('admin', 'staff'), async (req, res) => {
   assertObjectId(req.params.id);
-  const order = await Order.findOneAndDelete({ _id: req.params.id, status: 'open' });
+  const filter = { _id: req.params.id };
+  if (req.user.role !== 'admin') {
+    filter.createdBy = req.user._id;
+    filter.status = { $ne: 'completed' };
+  }
+  const order = await Order.findOneAndDelete(filter);
   if (!order) {
     if (!(await Order.exists({ _id: req.params.id }))) throw notFound('Order not found');
-    throw conflict('Only new requests that nobody has accepted can be deleted');
+    throw new HttpError(403, 'You can only delete orders you took that are not completed yet');
   }
+  // Remove the order's photo files from disk.
+  await Promise.all(
+    (order.photos || []).map((url) => fs.promises.unlink(path.join(photoDir, path.basename(url))).catch(() => {})),
+  );
   res.json({ ok: true });
 });
 
