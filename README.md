@@ -64,3 +64,43 @@ Send the token on every other request: `Authorization: Bearer <jwt>`.
 Order prices are always taken from the tyre records on the server when the request is saved (a snapshot), so later rate changes do not alter existing requests. If a quantity is more than current stock, the request is still saved and the response includes `warnings`.
 
 Errors are returned as `{ "error": "message", "details"?: {...} }` with a matching HTTP status.
+
+## Images (ImageKit)
+
+Order photos are stored on [ImageKit](https://imagekit.io) (`https://ik.imagekit.io/fvhqwdo06`), not on the server disk — Render's disk is wiped on every deploy.
+
+### Setup
+
+Add these to `.env` locally and to the Render service's **Environment** settings (never commit them):
+
+| Variable | Value |
+| --- | --- |
+| `IMAGEKIT_PUBLIC_KEY` | ImageKit dashboard → Developer options → Public key |
+| `IMAGEKIT_PRIVATE_KEY` | ImageKit dashboard → Developer options → Private key (server only) |
+| `IMAGEKIT_URL_ENDPOINT` | `https://ik.imagekit.io/fvhqwdo06` |
+
+If the private key is missing the API still starts; image endpoints answer `503`.
+
+### Endpoints (all need `Authorization: Bearer <token>`)
+
+| Method & path | What it does |
+| --- | --- |
+| `GET /api/imagekit/auth` | Single-use `{ token, expire, signature, publicKey, urlEndpoint }` so the app can upload straight to ImageKit. Fetch a new one for every upload. |
+| `POST /api/images` | Multipart field `file` → uploaded to `/uploads`. Returns `{ fileId, url, name, thumbnailUrl }`. |
+| `DELETE /api/images/:fileId` | Admin only. Deletes the file from ImageKit. |
+| `POST /api/orders` | Accepts `photos: [{ url, fileId }]` (already uploaded) along with the order. |
+| `POST /api/orders/:id/photos` | JSON `{ photos: [{ url, fileId }] }`, or multipart field `photos` (server uploads them). |
+
+Rules: JPG, PNG, WEBP or GIF, max 5 MB each, max 10 per request. Order photo URLs must be on the ImageKit endpoint above. Deleting an order also deletes its images from ImageKit.
+
+### App (EmployeeTracker)
+
+- `src/components/ImageUpload.js` — camera/gallery picker with preview, progress, retry and remove. Keep its list in the parent:
+
+  ```js
+  const [photoItems, setPhotoItems] = useState([]);
+  <ImageUpload items={photoItems} setItems={setPhotoItems} folder="/uploads/orders" />
+  // on save: uploadedPhotos(photoItems) → [{ url, fileId }]; block while isUploading(photoItems)
+  ```
+
+- `src/lib/imagekit.js` — `uploadToImageKit(asset, { folder, onProgress })` and `ikImage(url, { width })`, which returns an optimized URL such as `…/photo.jpg?tr=w-216,q-auto,f-auto`.

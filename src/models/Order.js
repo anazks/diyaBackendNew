@@ -47,7 +47,10 @@ const orderSchema = new mongoose.Schema(
       default: null,
     },
     completedAt: { type: Date, default: null },
+    // Image URLs (ImageKit CDN; older orders may still have local /uploads/... paths).
     photos: { type: [String], default: [] },
+    // ImageKit file ids for the photos above, so they can be deleted with the order.
+    photoFileIds: { type: [String], default: [] },
   },
   { timestamps: true },
 );

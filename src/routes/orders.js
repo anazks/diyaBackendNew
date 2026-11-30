@@ -1,39 +1,41 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import multer from 'multer';
 import { config } from '../config.js';
+import { deleteImagesQuietly, isImageKitUrl, uploadImage } from '../imagekit.js';
 import { requireRole } from '../middleware/auth.js';
 import { Order } from '../models/Order.js';
 import { Shop } from '../models/Shop.js';
 import { Tyre } from '../models/Tyre.js';
 import { HttpError, assertObjectId, badRequest, conflict, notFound, text } from '../utils/http.js';
 import { dateKey, isDateKey } from '../utils/dates.js';
+import { friendlyUploadErrors, imageUpload } from './images.js';
 
 const router = Router();
 
 const POPULATE_STAFF = { path: 'acceptedBy', select: 'name username department' };
 
-/* ---------- Photo uploads ---------- */
+/* ---------- Photos (stored on ImageKit) ---------- */
 
-const photoDir = path.resolve(config.uploadDir, 'orders');
-fs.mkdirSync(photoDir, { recursive: true });
+// Legacy photos saved on local disk before the move to ImageKit.
+const legacyPhotoDir = path.resolve(config.uploadDir, 'orders');
+const ORDER_PHOTO_FOLDER = '/uploads/orders';
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: photoDir,
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || '').toLowerCase() || '.jpg';
-      cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
-    },
-  }),
-  limits: { fileSize: 8 * 1024 * 1024, files: 10 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) cb(null, true);
-    else cb(new HttpError(400, 'Only image files can be uploaded'));
-  },
-});
+/**
+ * Photos the app already uploaded straight to ImageKit: [{ url, fileId }].
+ * Only URLs on our own ImageKit endpoint are accepted.
+ */
+function readUploadedPhotos(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('photos must be a list of { url, fileId }');
+  if (raw.length > 10) throw badRequest('Attach at most 10 photos');
+  return raw.map((photo) => {
+    if (!isImageKitUrl(photo?.url)) throw badRequest('Each photo must be an uploaded ImageKit image URL');
+    const fileId = typeof photo.fileId === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(photo.fileId) ? photo.fileId : null;
+    if (!fileId) throw badRequest('Each photo needs its ImageKit fileId');
+    return { url: photo.url, fileId };
+  });
+}
 
 /* ---------- Helpers ---------- */
 
@@ -146,6 +148,7 @@ router.post('/', requireRole('admin', 'staff'), async (req, res) => {
   const shop = await Shop.findById(req.body.shopId);
   if (!shop) throw badRequest('Select a valid shop');
 
+  const photos = readUploadedPhotos(req.body.photos);
   const builtItems = await buildItems(req.body.items);
   const warnings = builtItems
     .filter((item) => item.quantity > item.stockAtRequest)
@@ -171,6 +174,8 @@ router.post('/', requireRole('admin', 'staff'), async (req, res) => {
     totalAmount: items.reduce((sum, item) => sum + item.amount, 0),
     createdBy: req.user._id,
     date: dateKey(),
+    photos: photos.map((photo) => photo.url),
+    photoFileIds: photos.map((photo) => photo.fileId),
     ...takenBy,
   });
   await order.populate(POPULATE_STAFF);
@@ -214,22 +219,27 @@ router.post('/:id/complete', requireRole('staff'), async (req, res) => {
   res.json({ order });
 });
 
-/** POST /api/orders/:id/photos  (staff who accepted it) — multipart field "photos" (up to 10 images) */
-router.post('/:id/photos', requireRole('staff'), upload.array('photos', 10), async (req, res) => {
+/**
+ * POST /api/orders/:id/photos  (staff who accepted it)
+ * JSON { photos: [{ url, fileId }] } for images the app already uploaded to ImageKit, or
+ * multipart field "photos" (up to 10 images) — the server uploads those to ImageKit.
+ */
+router.post('/:id/photos', requireRole('staff'), imageUpload.array('photos', 10), friendlyUploadErrors, async (req, res) => {
   assertObjectId(req.params.id);
+  const owned = await Order.exists({ _id: req.params.id, acceptedBy: req.user._id });
+  if (!owned) throw new HttpError(403, 'You can only add photos to requests you accepted');
+
   const files = req.files || [];
-  if (!files.length) throw badRequest('Attach at least one image in the "photos" field');
-  const urls = files.map((file) => `/uploads/orders/${file.filename}`);
+  const photos = files.length
+    ? await Promise.all(files.map((file) => uploadImage(file, { folder: ORDER_PHOTO_FOLDER, tags: [`order-${req.params.id}`] })))
+    : readUploadedPhotos(req.body?.photos);
+  if (!photos.length) throw badRequest('Attach at least one image');
 
   const order = await Order.findOneAndUpdate(
     { _id: req.params.id, acceptedBy: req.user._id },
-    { $push: { photos: { $each: urls } } },
+    { $push: { photos: { $each: photos.map((photo) => photo.url) }, photoFileIds: { $each: photos.map((photo) => photo.fileId) } } },
     { returnDocument: 'after' },
   ).populate(POPULATE_STAFF);
-  if (!order) {
-    await Promise.all(files.map((file) => fs.promises.unlink(file.path).catch(() => {})));
-    throw new HttpError(403, 'You can only add photos to requests you accepted');
-  }
   res.json({ order });
 });
 
@@ -251,9 +261,12 @@ router.delete('/:id', requireRole('admin', 'staff'), async (req, res) => {
     if (!(await Order.exists({ _id: req.params.id }))) throw notFound('Order not found');
     throw new HttpError(403, 'You can only delete orders you took that are not completed yet');
   }
-  // Remove the order's photo files from disk.
+  // Remove the order's images from ImageKit, and any legacy files from local disk.
+  await deleteImagesQuietly(order.photoFileIds || []);
   await Promise.all(
-    (order.photos || []).map((url) => fs.promises.unlink(path.join(photoDir, path.basename(url))).catch(() => {})),
+    (order.photos || [])
+      .filter((url) => url.startsWith('/uploads/'))
+      .map((url) => fs.promises.unlink(path.join(legacyPhotoDir, path.basename(url))).catch(() => {})),
   );
   res.json({ ok: true });
 });

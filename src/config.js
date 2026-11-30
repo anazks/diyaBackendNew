@@ -24,6 +24,12 @@ export const config = {
     password: process.env.SEED_ADMIN_PASSWORD || 'admin',
   },
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
+  // ImageKit (image storage + CDN). Only the server ever sees the private key.
+  imagekit: {
+    publicKey: process.env.IMAGEKIT_PUBLIC_KEY || '',
+    privateKey: process.env.IMAGEKIT_PRIVATE_KEY || '',
+    urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT || 'https://ik.imagekit.io/fvhqwdo06',
+  },
   // Fuel allowance: 1 litre of petrol for every this many km driven in a week.
   kmPerLitre: Number(process.env.FUEL_KM_PER_LITRE) || 40,
 };
