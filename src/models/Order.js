@@ -9,6 +9,7 @@ const orderItemSchema = new mongoose.Schema(
     tyre: { type: ObjectId, ref: 'Tyre', required: true },
     manufacturer: { type: String, required: true },
     size: { type: String, required: true },
+    pattern: { type: String, default: '' },
     rate: { type: Number, required: true, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
     amount: { type: Number, required: true, min: 0 },

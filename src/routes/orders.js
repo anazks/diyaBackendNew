@@ -58,13 +58,15 @@ async function buildItems(rawItems) {
 
   return tyres.map((tyre) => {
     const quantity = merged.get(tyre.id);
+    const rate = tyre.finalRate ?? tyre.rate;
     return {
       tyre: tyre._id,
       manufacturer: tyre.manufacturer,
       size: tyre.size,
-      rate: tyre.rate,
+      pattern: tyre.pattern || '',
+      rate,
       quantity,
-      amount: tyre.rate * quantity,
+      amount: rate * quantity,
       stockAtRequest: tyre.stock,
     };
   });

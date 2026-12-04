@@ -1,10 +1,8 @@
 import { config } from './config.js';
-import { Manufacturer } from './models/Tyre.js';
+import { Tyre } from './models/Tyre.js';
 import { User } from './models/User.js';
 
-const DEFAULT_MANUFACTURERS = ['MRF', 'Apollo'];
-
-/** First-run setup: create the default admin and manufacturers if they do not exist yet. */
+/** First-run setup: create the default admin if it does not exist yet. */
 export async function seedDefaults() {
   if (!(await User.exists({ role: 'admin' }))) {
     const admin = new User({ name: 'Admin', username: config.seedAdmin.username, role: 'admin', department: 'Management' });
@@ -13,8 +11,6 @@ export async function seedDefaults() {
     console.log(`Created default admin "${config.seedAdmin.username}". Change its password after first sign-in.`);
   }
 
-  if ((await Manufacturer.estimatedDocumentCount()) === 0) {
-    await Manufacturer.insertMany(DEFAULT_MANUFACTURERS.map((name) => ({ name })));
-    console.log(`Added default manufacturers: ${DEFAULT_MANUFACTURERS.join(', ')}`);
-  }
+  // Tyres are unique per manufacturer + size + pattern; this drops the older manufacturer + size index.
+  await Tyre.syncIndexes();
 }

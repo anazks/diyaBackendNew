@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireRole } from '../middleware/auth.js';
 import { Order } from '../models/Order.js';
 import { Shop } from '../models/Shop.js';
-import { assertObjectId, compact, conflict, notFound, phone, searchRegex, text } from '../utils/http.js';
+import { HttpError, assertObjectId, compact, conflict, notFound, phone, searchRegex, text } from '../utils/http.js';
 
 const router = Router();
 
@@ -56,23 +56,42 @@ router.post('/', requireRole('admin', 'staff'), async (req, res) => {
   }
 });
 
-router.patch('/:id', requireRole('admin'), async (req, res) => {
+/** Admins can change any shop; staff only the shops they added. */
+async function findEditableShop(req) {
   assertObjectId(req.params.id);
-  const shop = await Shop.findByIdAndUpdate(req.params.id, readShop(req.body, { partial: true }), {
-    returnDocument: 'after',
-    runValidators: true,
-  });
+  const shop = await Shop.findById(req.params.id);
   if (!shop) throw notFound('Shop not found');
+  if (req.user.role !== 'admin' && shop.createdBy?.toString() !== req.user.id) {
+    throw new HttpError(403, 'You can only change shops you added');
+  }
+  return shop;
+}
+
+/** PATCH /api/shops/:id  (admin, or the staff member who added it) — any of the POST fields. */
+router.patch('/:id', requireRole('admin', 'staff'), async (req, res) => {
+  const shop = await findEditableShop(req);
+  const previousName = shop.name;
+  shop.set(readShop(req.body, { partial: true }));
+  try {
+    await shop.save();
+  } catch (error) {
+    if (error?.code === 11000) throw conflict(`${shop.name} in ${shop.area} is already saved`);
+    throw error;
+  }
+  // Orders keep a copy of the shop name; keep it in step with a rename.
+  if (shop.name !== previousName) {
+    await Order.updateMany({ shop: shop._id }, { $set: { shopName: shop.name } });
+  }
   res.json({ shop });
 });
 
-router.delete('/:id', requireRole('admin'), async (req, res) => {
-  assertObjectId(req.params.id);
-  if (await Order.exists({ shop: req.params.id, status: { $ne: 'completed' } })) {
-    throw conflict('This shop has active requests. Complete them before deleting the shop.');
+/** DELETE /api/shops/:id  (admin, or the staff member who added it) — blocked while it has open orders. */
+router.delete('/:id', requireRole('admin', 'staff'), async (req, res) => {
+  const shop = await findEditableShop(req);
+  if (await Order.exists({ shop: shop._id, status: { $ne: 'completed' } })) {
+    throw conflict('This shop has active orders. Complete or delete them before deleting the shop.');
   }
-  const shop = await Shop.findByIdAndDelete(req.params.id);
-  if (!shop) throw notFound('Shop not found');
+  await shop.deleteOne();
   res.json({ ok: true });
 });
 

@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "560f253c-ff5a-4b59-83e0-4b4d40ba56be"
+      }
+    },
+    "android": {
+      "package": "com.byteboot.championtyresapi"
+    }
+  }
+}

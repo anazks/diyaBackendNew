@@ -46,19 +46,32 @@ tyresRouter.get('/', async (req, res) => {
   if (req.query.lowStock === 'true') filter.stock = { $lte: LOW_STOCK_THRESHOLD };
   if (req.query.q) {
     const regex = searchRegex(req.query.q);
-    filter.$or = [{ manufacturer: regex }, { size: regex }];
+    filter.$or = [{ manufacturer: regex }, { size: regex }, { pattern: regex }];
   }
   const tyres = await Tyre.find(filter).sort({ manufacturer: 1, size: 1 });
   const summary = {
     types: tyres.length,
     totalStock: tyres.reduce((sum, tyre) => sum + tyre.stock, 0),
     lowStock: tyres.filter((tyre) => tyre.stock <= LOW_STOCK_THRESHOLD).length,
-    stockValue: tyres.reduce((sum, tyre) => sum + tyre.stock * tyre.rate, 0),
+    stockValue: tyres.reduce((sum, tyre) => sum + tyre.stock * (tyre.finalRate ?? tyre.rate), 0),
   };
   res.json({ tyres, summary });
 });
 
-/** POST /api/tyres  { manufacturer, size, rate, stock } */
+/** Final rate defaults to rate minus the discount percent, rounded to 2 decimals. */
+function priceFields(body, { required }) {
+  const rate = number(body, 'rate', { required });
+  const discount = number(body, 'discount');
+  if (discount !== undefined && discount > 100) throw badRequest('discount must be a percent between 0 and 100');
+  let finalRate = number(body, 'finalRate');
+  // On create always fill it; on update only when both rate and discount are sent, so a stored discount is not lost.
+  if (finalRate === undefined && rate !== undefined && (required || discount !== undefined)) {
+    finalRate = Math.round(rate * (1 - (discount || 0) / 100) * 100) / 100;
+  }
+  return { rate, discount, finalRate };
+}
+
+/** POST /api/tyres  { manufacturer, size, pattern?, rate, discount?, finalRate?, stock } */
 tyresRouter.post('/', requireRole('admin'), async (req, res) => {
   const manufacturer = text(req.body, 'manufacturer', { required: true, max: 80 });
   const known = await Manufacturer.findOne({ name: manufacturer }).collation({ locale: 'en', strength: 2 });
@@ -67,22 +80,24 @@ tyresRouter.post('/', requireRole('admin'), async (req, res) => {
     const tyre = await Tyre.create({
       manufacturer: known.name,
       size: text(req.body, 'size', { required: true, max: 60 }),
-      rate: number(req.body, 'rate', { required: true }),
+      pattern: text(req.body, 'pattern', { max: 80 }) || '',
+      ...compact(priceFields(req.body, { required: true })),
       stock: number(req.body, 'stock', { required: true, integer: true }),
     });
     res.status(201).json({ tyre });
   } catch (error) {
-    if (error?.code === 11000) throw conflict('This tyre size already exists for that manufacturer');
+    if (error?.code === 11000) throw conflict('This tyre size and pattern already exists for that manufacturer');
     throw error;
   }
 });
 
-/** PATCH /api/tyres/:id  { rate?, stock?, size? } */
+/** PATCH /api/tyres/:id  { size?, pattern?, rate?, discount?, finalRate?, stock? } */
 tyresRouter.patch('/:id', requireRole('admin'), async (req, res) => {
   assertObjectId(req.params.id);
   const updates = compact({
     size: text(req.body, 'size', { max: 60 }),
-    rate: number(req.body, 'rate'),
+    pattern: text(req.body, 'pattern', { max: 80 }),
+    ...priceFields(req.body, { required: false }),
     stock: number(req.body, 'stock', { integer: true }),
   });
   const tyre = await Tyre.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
