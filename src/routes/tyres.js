@@ -91,18 +91,31 @@ tyresRouter.post('/', requireRole('admin'), async (req, res) => {
   }
 });
 
-/** PATCH /api/tyres/:id  { size?, pattern?, rate?, discount?, finalRate?, stock? } */
+/** PATCH /api/tyres/:id  { manufacturer?, size?, pattern?, rate?, discount?, finalRate?, stock? } */
 tyresRouter.patch('/:id', requireRole('admin'), async (req, res) => {
   assertObjectId(req.params.id);
+  let manufacturer = text(req.body, 'manufacturer', { max: 80 });
+  if (manufacturer !== undefined) {
+    const known = await Manufacturer.findOne({ name: manufacturer }).collation({ locale: 'en', strength: 2 });
+    if (!known) throw badRequest(`Unknown manufacturer "${manufacturer}". Add it first.`);
+    manufacturer = known.name;
+  }
   const updates = compact({
+    manufacturer,
     size: text(req.body, 'size', { max: 60 }),
-    pattern: text(req.body, 'pattern', { max: 80 }),
+    // An empty pattern is allowed: it clears the pattern.
+    pattern: typeof req.body.pattern === 'string' ? text(req.body, 'pattern', { max: 80 }) ?? '' : undefined,
     ...priceFields(req.body, { required: false }),
     stock: number(req.body, 'stock', { integer: true }),
   });
-  const tyre = await Tyre.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
-  if (!tyre) throw notFound('Tyre not found');
-  res.json({ tyre });
+  try {
+    const tyre = await Tyre.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
+    if (!tyre) throw notFound('Tyre not found');
+    res.json({ tyre });
+  } catch (error) {
+    if (error?.code === 11000) throw conflict('This tyre size and pattern already exists for that manufacturer');
+    throw error;
+  }
 });
 
 /** POST /api/tyres/:id/adjust-stock  { change: +10 | -2 } */
