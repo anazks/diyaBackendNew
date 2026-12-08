@@ -36,14 +36,20 @@ router.post('/', async (req, res) => {
   res.status(201).json({ user });
 });
 
-/** PATCH /api/users/:id  { name?, department?, role?, active?, password? } */
+/** PATCH /api/users/:id  { name?, username?, department?, role?, active?, password? } */
 router.patch('/:id', async (req, res) => {
   assertObjectId(req.params.id);
   const user = await User.findById(req.params.id);
   if (!user) throw notFound('User not found');
 
+  const username = text(req.body, 'username', { max: 60 })?.toLowerCase();
+  if (username && username !== user.username && (await User.exists({ username, _id: { $ne: user._id } }))) {
+    throw conflict('Username already in use');
+  }
+
   const updates = compact({
     name: text(req.body, 'name', { max: 120 }),
+    username,
     department: text(req.body, 'department', { max: 120 }),
     role: ['admin', 'staff'].includes(req.body.role) ? req.body.role : undefined,
     active: typeof req.body.active === 'boolean' ? req.body.active : undefined,

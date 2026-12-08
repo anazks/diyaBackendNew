@@ -9,6 +9,7 @@ import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import attendanceRouter from './routes/attendance.js';
 import authRouter from './routes/auth.js';
+import collectionsRouter from './routes/collections.js';
 import dashboardRouter from './routes/dashboard.js';
 import fuelRouter from './routes/fuel.js';
 import imagesRouter, { imagekitAuthRouter } from './routes/images.js';
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/api/orders', ordersRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/fuel', fuelRouter);
+  app.use('/api/collections', collectionsRouter);
   app.use('/api/imagekit', imagekitAuthRouter);
   app.use('/api/images', imagesRouter);
 

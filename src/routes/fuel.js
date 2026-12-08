@@ -25,12 +25,22 @@ async function weekDistances(weekStart, employeeFilter = {}) {
   const records = await Attendance.find({
     ...employeeFilter,
     date: { $gte: weekStart, $lte: addDays(weekStart, 6) },
-  }).select('employee date startKm endKm');
+  }).select('employee date startKm endKm startKmPhoto endKmPhoto vehicleType fuelType');
   const byEmployee = new Map();
   for (const record of records) {
     const id = record.employee.toString();
-    const row = byEmployee.get(id) || { km: 0, days: 0, missingEnd: 0 };
+    const row = byEmployee.get(id) || { km: 0, days: 0, missingEnd: 0, daily: [] };
     const km = distanceOf(record);
+    row.daily.push({
+      date: record.date,
+      startKm: record.startKm,
+      endKm: record.endKm,
+      startKmPhoto: record.startKmPhoto?.url ?? null,
+      endKmPhoto: record.endKmPhoto?.url ?? null,
+      km,
+      vehicleType: record.vehicleType,
+      fuelType: record.fuelType,
+    });
     row.km += km;
     if (km > 0) row.days += 1;
     else if (record.startKm != null && record.endKm == null) row.missingEnd += 1;
@@ -46,19 +56,21 @@ async function weekDistances(weekStart, employeeFilter = {}) {
 router.get('/week', requireRole('admin'), async (req, res) => {
   const weekStart = readWeekStart(req.query.week);
   const [staff, distances, claims] = await Promise.all([
-    User.find({ role: 'staff' }).sort({ name: 1 }).select('name username department active'),
+    User.find({ role: 'staff' }).sort({ name: 1 }).select('name username department active vehicle'),
     weekDistances(weekStart),
     FuelClaim.find({ weekStart }),
   ]);
   const claimByEmployee = new Map(claims.map((claim) => [claim.employee.toString(), claim]));
   const rows = staff
     .map((user) => {
-      const distance = distances.get(user.id) || { km: 0, days: 0, missingEnd: 0 };
+      const distance = distances.get(user.id) || { km: 0, days: 0, missingEnd: 0, daily: [] };
+      distance.daily.sort((a, b) => a.date.localeCompare(b.date));
       return {
         id: user.id,
         name: user.name,
         department: user.department,
         active: user.active,
+        vehicle: user.vehicle ?? null,
         ...distance,
         litres: litresFor(distance.km),
         claim: claimByEmployee.get(user.id) || null,
@@ -66,12 +78,25 @@ router.get('/week', requireRole('admin'), async (req, res) => {
     })
     .filter((row) => row.active || row.km || row.claim);
 
+  // All staff together, Monday to Sunday: { date, km, staff } where staff = people who drove that day.
+  const days = Array.from({ length: 7 }, (_, index) => ({ date: addDays(weekStart, index), km: 0, staff: 0 }));
+  for (const row of rows) {
+    for (const day of row.daily) {
+      const total = days.find((item) => item.date === day.date);
+      if (!total) continue;
+      total.km += day.km;
+      if (day.km > 0) total.staff += 1;
+    }
+  }
+
   res.json({
     weekStart,
     weekEnd: addDays(weekStart, 6),
     today: dateKey(),
     kmPerLitre: config.kmPerLitre,
     canSettle: canSettleWeek(weekStart),
+    totalKm: rows.reduce((sum, row) => sum + row.km, 0),
+    days,
     staff: rows,
   });
 });

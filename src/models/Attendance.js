@@ -1,6 +1,15 @@
 import mongoose from 'mongoose';
 import { toJSONPlugin } from './plugins.js';
 
+const odometerPhotoSchema = new mongoose.Schema(
+  {
+    url: { type: String, required: true },
+    fileId: { type: String, required: true },
+    takenAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const attendanceSchema = new mongoose.Schema(
   {
     employee: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -11,6 +20,12 @@ const attendanceSchema = new mongoose.Schema(
     // Vehicle odometer readings entered by the staff member (km).
     startKm: { type: Number, min: 0, default: null },
     endKm: { type: Number, min: 0, default: null },
+    // Camera photo of the odometer for each reading: { url, fileId } on ImageKit.
+    startKmPhoto: { type: odometerPhotoSchema, default: null },
+    endKmPhoto: { type: odometerPhotoSchema, default: null },
+    // Copied from the staff member's vehicle profile at check-in, so history keeps the vehicle used that day.
+    vehicleType: { type: String, default: null },
+    fuelType: { type: String, default: null },
   },
   { timestamps: true },
 );
